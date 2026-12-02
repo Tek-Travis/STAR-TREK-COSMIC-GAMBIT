@@ -30,7 +30,6 @@ const PREF_KEYS={
  b:'armada_enemy_fleet'
 };
 
-const SAVE_KEY='armada_fleet_save';
 const MAX_PIXEL_RATIO=2;
 
 function getProceduralShipSvg(type,fleet){
@@ -174,8 +173,6 @@ class CosmicArmadaApp{
    skipBtn:'skip-btn',
    undoBtn:'undo-btn',
    newGameBtn:'new-game-btn',
-   saveBtn:'save-btn',
-   loadBtn:'load-btn',
    volumeSlider:'volume-slider',
    muteBtn:'mute-btn',
    promoModal:'promo-modal',
@@ -295,6 +292,37 @@ class CosmicArmadaApp{
   );
  }
 
+ isFlipped(){
+  return Boolean(
+   this.multiplayer&&
+   this.multiplayer.active&&
+   this.multiplayer.side==='b'
+  );
+ }
+
+ updateGutters(flipped){
+  const files=flipped
+   ?['H','G','F','E','D','C','B','A']
+   :['A','B','C','D','E','F','G','H'];
+  const ranks=flipped
+   ?['1','2','3','4','5','6','7','8']
+   :['8','7','6','5','4','3','2','1'];
+
+  for(const sel of ['.coord-gutter-top','.coord-gutter-bottom']){
+   const spans=document.querySelectorAll(`${sel} span`);
+   spans.forEach((span,i)=>{
+    if(files[i]!==undefined)span.textContent=files[i];
+   });
+  }
+
+  for(const sel of ['.coord-gutter-left','.coord-gutter-right']){
+   const spans=document.querySelectorAll(`${sel} span`);
+   spans.forEach((span,i)=>{
+    if(ranks[i]!==undefined)span.textContent=ranks[i];
+   });
+  }
+ }
+
  updateBattleToggle(){
   if(!this.battleToggleBtn){
    return;
@@ -391,6 +419,16 @@ class CosmicArmadaApp{
     ){
      this.skipAnimation();
     }
+
+    if(
+     this.multiplayer&&
+     this.multiplayer.active&&
+     typeof this.multiplayer.syncBattleMode==='function'
+    ){
+     this.multiplayer.syncBattleMode(
+      this.battleAnimationsEnabled
+     );
+    }
    });
   }else{
    console.warn(
@@ -433,14 +471,6 @@ class CosmicArmadaApp{
    this.initGame();
   });
 
-  this.saveBtn.addEventListener('click',()=>{
-   this.saveFleet();
-  });
-
-  this.loadBtn.addEventListener('click',()=>{
-   this.loadFleet();
-  });
-
   document.querySelectorAll('.ai-btn').forEach(btn=>{
    btn.addEventListener('click',()=>{
     if(this.controlsLocked()){
@@ -474,11 +504,11 @@ class CosmicArmadaApp{
   });
 
   bind('retry-action-btn',()=>{
-   this.initGame();
+   this.handlePlayAgain();
   });
 
   bind('victory-action-btn',()=>{
-   this.initGame();
+   this.handlePlayAgain();
   });
 
   document.querySelectorAll('.promo-option').forEach(btn=>{
@@ -642,6 +672,10 @@ class CosmicArmadaApp{
   this.resetFrameClock=true;
  }
 
+ handlePlayAgain(){
+  this.initGame();
+ }
+
  initGame(){
   this.cancelPendingWork();
   this.audio('resume');
@@ -728,8 +762,6 @@ class CosmicArmadaApp{
    this.state.history.length<2||locked;
 
   this.skipBtn.style.display=busy?'flex':'none';
-  this.saveBtn.disabled=locked;
-  this.loadBtn.disabled=locked;
 
   this.playerFleetSelector.disabled=locked;
   this.enemyFleetSelector.disabled=locked;
@@ -781,9 +813,13 @@ class CosmicArmadaApp{
    };
   }
 
+  const flipped=this.isFlipped();
+  const dr=flipped?7-r:r;
+  const dc=flipped?7-c:c;
+
   return{
-   x:this.gutterSize+(c+.5)*this.cellSize,
-   y:this.gutterSize+(r+.41)*this.cellSize
+   x:this.gutterSize+(dc+.5)*this.cellSize,
+   y:this.gutterSize+(dr+.41)*this.cellSize
   };
  }
 
@@ -821,8 +857,13 @@ class CosmicArmadaApp{
     this.battleEngine.activeBattle.move
    );
 
-  for(let r=0;r<8;r++){
-   for(let c=0;c<8;c++){
+  const flipped=this.isFlipped();
+  this.updateGutters(flipped);
+
+  for(let dr=0;dr<8;dr++){
+   for(let dc=0;dc<8;dc++){
+    const r=flipped?7-dr:dr;
+    const c=flipped?7-dc:dc;
     const el=document.createElement('div');
 
     el.className=`square ${(r+c)%2?'dark':'light'}`;
@@ -901,11 +942,13 @@ class CosmicArmadaApp{
  }
 
  createPieceElement(piece){
-  const a=this.F.getShip(piece,this.fleetIds);
+  const flipped=this.isFlipped();
+  const isBottom=flipped?piece.color==='b':piece.color==='w';
+  const a=this.F.getShip(piece,this.fleetIds,flipped);
   const record=this.getShipAsset(piece);
 
   const token=document.createElement('div');
-  token.className=`piece-token color-${piece.color}`;
+  token.className=`piece-token color-${piece.color} ${isBottom?'side-bottom':'side-top'}`;
   token.dataset.piece=piece.type;
   token.dataset.fleet=a.fleet.id;
 
@@ -1211,7 +1254,7 @@ class CosmicArmadaApp{
    if(!this.ended()){
     if(this.state.isCheck){
      this.audio('playErrorBuzz');
-    }else{
+    }else if(!(move.captured&&!this.battleAnimationsEnabled)){
      this.audio(
       move.captured
        ?'playGunshotBlast'
@@ -1225,14 +1268,21 @@ class CosmicArmadaApp{
    }
   };
 
-  // Battles OFF: apply captures through the same completion path.
-  if(move.captured&&!this.battleAnimationsEnabled){
-   complete();
-   return;
-  }
+  const flipped=this.isFlipped();
+  const attackerShip=this.F.getShip(
+   move.piece,
+   this.fleetIds,
+   flipped
+  );
 
-  if(move.captured){
+  // Battles OFF: smooth silent chess-piece glide to target square (including captures).
+  if(move.captured&&this.battleAnimationsEnabled){
    const captured=this.capturedSquare(move);
+   const defenderShip=this.F.getShip(
+    move.captured,
+    this.fleetIds,
+    flipped
+   );
 
    this.battleEngine.startBattle(
     move,
@@ -1244,14 +1294,8 @@ class CosmicArmadaApp{
       captured.r,
       captured.c
      ),
-     attackerHeading:this.F.getShip(
-      move.piece,
-      this.fleetIds
-     ).rotation,
-     defenderHeading:this.F.getShip(
-      move.captured,
-      this.fleetIds
-     ).rotation
+     attackerHeading:attackerShip.rotation,
+     defenderHeading:defenderShip.rotation
     }
    );
   }else{
@@ -1259,7 +1303,11 @@ class CosmicArmadaApp{
     move,
     from,
     to,
-    complete
+    complete,
+    {
+     isCapture:Boolean(move.captured),
+     heading:attackerShip.rotation
+    }
    );
   }
 
@@ -1453,165 +1501,6 @@ class CosmicArmadaApp{
   }
  }
 
- saveFleet(){
-  if(!this.state||this.controlsLocked()){
-   return;
-  }
-
-  try{
-   localStorage.setItem(
-    SAVE_KEY,
-    JSON.stringify({
-     version:4,
-     state:this.state,
-     score:this.score,
-     movesCount:this.movesCount,
-     playerFleetId:this.fleetIds.w,
-     enemyFleetId:this.fleetIds.b,
-     fleetIds:{...this.fleetIds},
-     aiDifficulty:this.aiDifficulty
-    })
-   );
-
-   this.audio('playConfirmSelect');
-   alert('Deployment and both fleet selections saved.');
-  }catch(error){
-   console.error('Save failed:',error);
-   alert('Could not save deployment in this browser.');
-  }
- }
-
- loadFleet(){
-  if(this.controlsLocked()){
-   return;
-  }
-
-  try{
-   const raw=localStorage.getItem(SAVE_KEY);
-
-   if(!raw){
-    alert('No saved deployment found.');
-    return;
-   }
-
-   const saved=JSON.parse(raw);
-
-   if(!saved||typeof saved!=='object'){
-    throw Error('Invalid save data.');
-   }
-
-   let candidate=saved.state;
-
-   if(!candidate){
-    const legacy=validateBasicState({...saved});
-    candidate=legacy;
-
-    if(legacy.history.length){
-     try{
-      let replay=this.E.createInitialState();
-
-      for(const move of legacy.history){
-       replay=this.E.makeMove(replay,move);
-      }
-
-      if(
-       positionIdentity(replay)===
-       positionIdentity(legacy)
-      ){
-       candidate=replay;
-      }
-     }catch(error){
-      console.warn(
-       'Legacy history could not be replayed; checking saved state.',
-       error
-      );
-     }
-    }
-   }
-
-   validateBasicState(candidate);
-
-   if(
-    typeof this.E.validateState==='function'&&
-    this.E.validateState(candidate)===false
-   ){
-    throw Error('Chess engine rejected the saved state.');
-   }
-
-   if(typeof this.E.getGameStatus==='function'){
-    Object.assign(
-     candidate,
-     this.E.getGameStatus(candidate)
-    );
-   }
-
-   const ids=
-    saved.fleetIds&&typeof saved.fleetIds==='object'
-     ?saved.fleetIds
-     :{};
-
-   const playerId=ids.w!==undefined
-    ?ids.w
-    :saved.playerFleetId!==undefined
-     ?saved.playerFleetId
-     :this.fleetIds.w;
-
-   const enemyId=ids.b!==undefined
-    ?ids.b
-    :saved.enemyFleetId!==undefined
-     ?saved.enemyFleetId
-     :this.fleetIds.b;
-
-   this.cancelPendingWork();
-
-   this.state=candidate;
-
-   this.score=Number.isFinite(saved.score)
-    ?saved.score
-    :0;
-
-   this.movesCount=Number.isFinite(saved.movesCount)
-    ?saved.movesCount
-    :candidate.history.length;
-
-   this.aiBackend='not-started';
-   this.lastAiError=null;
-
-   this.setFleet('w',playerId);
-   this.setFleet('b',enemyId);
-
-   this.aiDifficulty=[1,2,3].includes(saved.aiDifficulty)
-    ?saved.aiDifficulty
-    :this.aiDifficulty;
-
-   this.lastMove=candidate.history.length
-    ?candidate.history[candidate.history.length-1]
-    :null;
-
-   this.selectedSquare=null;
-   this.legalDestinations=[];
-   this.pendingPromoMove=null;
-
-   this.promoModal.style.display='none';
-   this.startModal.style.display='none';
-   this.gameOverModal.style.display='none';
-   this.victoryModal.style.display='none';
-
-   this.renderBoard();
-   this.updateHUD();
-   this.handleResize();
-   this.presentResult();
-   this.audio('playConfirmSelect');
-
-   if(this.state.turn==='b'&&!this.ended()){
-    this.triggerAiTurn();
-   }
-  }catch(error){
-   console.error('Load failed:',error);
-   alert('Could not load this deployment.');
-  }
- }
-
  applyShake(amount,time){
   if(amount<=0){
    this.boardContainer.style.transform='none';
@@ -1700,7 +1589,7 @@ class CosmicArmadaApp{
    return;
   }
 
-  const a=this.F.getShip(piece,this.fleetIds);
+  const a=this.F.getShip(piece,this.fleetIds,this.isFlipped());
   const record=this.getShipAsset(piece);
   const image=record.image;
 

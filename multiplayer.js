@@ -5,7 +5,7 @@ const PREFIX='cosmic-gambit-v1-', VERSION=1;
 const P=g.CosmicArmadaApp&&g.CosmicArmadaApp.prototype;
 if(!P){console.error('Load multiplayer.js after main.js');return;}
 const original={};
-for(const n of ['handleSquareClick','executeMove','triggerAiTurn','updateHUD','initGame','undoMove','loadFleet','saveFleet','setFleet','presentResult']) original[n]=P[n];
+for(const n of ['handleSquareClick','executeMove','triggerAiTurn','updateHUD','initGame','undoMove','setFleet','presentResult','handlePlayAgain']) original[n]=P[n];
 const active=a=>a.multiplayer&&a.multiplayer.active;
 P.triggerAiTurn=function(){if(!active(this))return original.triggerAiTurn.apply(this,arguments);};
 P.handleSquareClick=function(r,c){
@@ -18,7 +18,8 @@ P.handleSquareClick=function(r,c){
  if(this.selectedSquare)this.audio('playCrispClick');this.renderBoard();
 };
 P.executeMove=function(move){const m=this.multiplayer;if(!m||!m.active)return original.executeMove.call(this,move);m.request(move);};
-for(const n of ['initGame','undoMove','loadFleet','saveFleet'])P[n]=function(){if(active(this))return;return original[n].apply(this,arguments);};
+for(const n of ['initGame','undoMove'])P[n]=function(){if(active(this))return;return original[n].apply(this,arguments);};
+P.handlePlayAgain=function(){const m=this.multiplayer;if(!m||!m.active)return original.handlePlayAgain.call(this);m.requestRematch();};
 P.setFleet=function(side,value){const m=this.multiplayer;if(m&&m.active&&!m.settingFleet){if(side!==m.side||m.locked)return;original.setFleet.call(this,side,value);m.send({t:'fleet',id:this.fleetIds[side]});return;}return original.setFleet.call(this,side,value);};
 P.presentResult=function(){
  const m=this.multiplayer;if(!m||!m.active||!this.state.isCheckmate)return original.presentResult.call(this);
@@ -31,10 +32,10 @@ P.updateHUD=function(){
  original.updateHUD.call(this);const m=this.multiplayer;if(!m||!m.active)return;
  this.turnText.textContent=m.dead?'DISCONNECTED':!m.started?'CONNECTING...':m.locked?'SYNC / ANIMATION':this.ended()?'GAME COMPLETE':this.state.turn===m.side?'YOUR TURN':'FRIEND\'S TURN';
  this.turnText.title='1v1 — You are '+(m.side==='w'?'White':'Black');
- for(const el of [this.undoBtn,this.saveBtn,this.loadBtn,this.newGameBtn,...document.querySelectorAll('.ai-btn')])el.disabled=true;
+ for(const el of [this.undoBtn,this.newGameBtn,...document.querySelectorAll('.ai-btn')])if(el)el.disabled=true;
  this.playerFleetSelector.disabled=m.side!=='w'||m.locked||m.dead;
  this.enemyFleetSelector.disabled=m.side!=='b'||m.locked||m.dead;
- for(const id of ['retry-action-btn','victory-action-btn']){const e=document.getElementById(id);if(e){e.disabled=true;e.title='Use Leave in the top bar to return to single-player.';}}
+ for(const id of ['retry-action-btn','victory-action-btn']){const e=document.getElementById(id);if(e){e.disabled=Boolean(m.dead);e.title=m.dead?'Disconnected. Use Leave in the top bar to return to single-player.':'Start a fresh match while staying connected.';}}
  m.checkFinished();
 };
 class Multiplayer{
@@ -129,10 +130,10 @@ class Multiplayer{
   if(this.side!=='w'||this.started||d.v!==VERSION)throw Error('Incompatible invitation');
   if(typeof d.fleet!=='string'||!Object.prototype.hasOwnProperty.call(a.F.fleets,d.fleet))throw Error('Invalid fleet');
   this.resetGame();this.fleets({w:a.fleetIds.w,b:d.fleet});this.expected=a.E.toFEN(a.state);
-  this.send({t:'start',v:VERSION,fleets:{...a.fleetIds},fen:this.expected});this.arm('Waiting for friend to start.');a.updateHUD();break;
+  this.send({t:'start',v:VERSION,fleets:{...a.fleetIds},fen:this.expected,battles:a.battleAnimationsEnabled});this.arm('Waiting for friend to start.');a.updateHUD();break;
  case 'start':
   if(this.side!=='b'||this.started||d.v!==VERSION)throw Error('Unexpected match start');
-  this.resetGame();this.fleets(d.fleets);this.expected=d.fen;if(a.E.toFEN(a.state)!==d.fen)throw Error('Initial position mismatch');a.updateHUD();break;
+  this.resetGame();this.fleets(d.fleets);if(typeof d.battles==='boolean'){a.battleAnimationsEnabled=d.battles;a.updateBattleToggle();}this.expected=d.fen;if(a.E.toFEN(a.state)!==d.fen)throw Error('Initial position mismatch');a.updateHUD();break;
  case 'move':
   if(this.side!=='w'||!this.started||a.state.turn!=='b'||d.rev!==this.rev)throw Error('Wrong turn or move number');this.accept(d.move);break;
  case 'commit':if(this.side!=='b'||!this.started)throw Error('Unexpected commit');this.commit(d);break;
@@ -142,8 +143,48 @@ class Multiplayer{
  case 'fleet':
   if(!this.started||typeof d.id!=='string'||!Object.prototype.hasOwnProperty.call(a.F.fleets,d.id))throw Error('Invalid fleet update');
   this.settingFleet=true;try{original.setFleet.call(a,this.side==='w'?'b':'w',d.id);}finally{this.settingFleet=false;}a.renderBoard();a.updateHUD();break;
+ case 'battle_mode':
+  if(!this.started||typeof d.enabled!=='boolean')break;
+  a.battleAnimationsEnabled=d.enabled;a.updateBattleToggle();
+  if(!d.enabled&&a.battleEngine.activeBattle){a.skipAnimation();}
+  break;
+ case 'rematch':
+  if(!this.active||this.dead||d.v!==VERSION)break;
+  this.applyRematch();
+  break;
  default:throw Error('Unknown multiplayer message');
  }
+ }
+ syncBattleMode(enabled){
+  if(!this.active||!this.started||this.dead)return;
+  this.send({t:'battle_mode',enabled:Boolean(enabled)});
+ }
+ requestRematch(){
+  if(!this.active||this.dead||!this.conn||!this.conn.open)return;
+  this.send({t:'rematch',v:VERSION});
+  this.applyRematch();
+ }
+ applyRematch(){
+  const a=this.a;
+  clearTimeout(this.timer);
+  a.cancelPendingWork();
+  original.initGame.call(a);
+  a.startModal.style.display='none';
+  a.pendingPromoMove=null;
+  a.promoModal.style.display='none';
+  a.gameOverModal.style.display='none';
+  a.victoryModal.style.display='none';
+  this.started=true;
+  this.rev=0;
+  this.finished=-1;
+  this.localReady=false;
+  this.remoteReady=false;
+  this.pending=false;
+  this.locked=false;
+  this.expected=a.E.toFEN(a.state);
+  this.status('Connected. Rematch started — you are '+(this.side==='w'?'White':'Black')+'.');
+  a.renderBoard();
+  a.updateHUD();
  }
  fail(message){clearTimeout(this.timer);this.dead=true;this.locked=true;this.pending=false;this.status(message);this.a.updateHUD();}
  leave(){
