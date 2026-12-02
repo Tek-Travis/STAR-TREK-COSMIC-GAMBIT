@@ -1,0 +1,15 @@
+{
+  "name": "star-trek-cosmic-gambit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Star Trek Cosmic Gambit — tactical 8x8 cosmic chess game",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check audio.js && node --check chess.js && node --check factions.js && node --check battle.js && node --check stockfish-ai.js && node --check main.js && node --check multiplayer.js",
+    "lint": "node --check server.js && node --check audio.js && node --check chess.js && node --check factions.js && node --check battle.js && node --check stockfish-ai.js && node --check main.js && node --check multiplayer.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
