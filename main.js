@@ -356,11 +356,7 @@ class CosmicArmadaApp{
    for(const fleet of this.F.listFleets()){
     const option=document.createElement('option');
     option.value=fleet.id;
-
-    option.textContent=/^[1-9]\d*$/.test(fleet.id)
-     ?`${fleet.name} — Fleet ${fleet.id}`
-     :fleet.name;
-
+    option.textContent=String(fleet.name||'').toUpperCase();
     select.appendChild(option);
    }
 
@@ -770,10 +766,10 @@ class CosmicArmadaApp{
   this.enemyFleetSelector.value=this.fleetIds.b;
 
   this.playerFleetLabel.textContent=
-   `White: ${this.F.getFleetById(this.fleetIds.w).name}`;
+   `White: ${String(this.F.getFleetById(this.fleetIds.w).name||'').toUpperCase()}`;
 
   this.enemyFleetLabel.textContent=
-   `Black: ${this.F.getFleetById(this.fleetIds.b).name}`;
+   `Black: ${String(this.F.getFleetById(this.fleetIds.b).name||'').toUpperCase()}`;
 
   document.querySelectorAll('.ai-btn').forEach(btn=>{
    btn.disabled=locked;

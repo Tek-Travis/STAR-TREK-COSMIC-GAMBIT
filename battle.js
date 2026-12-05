@@ -24,7 +24,7 @@ const EFFECTS={
   plasmaLeak:true,
   hullCracks:true,
   hullShatter:true,
-  thrusterWakes:true,
+  thrusterWakes:false,
   torpedoTrails:true,
   shockwaves:true,
   chromaticAberration:true,
@@ -66,22 +66,23 @@ const EFFECTS={
    postProcess:true
   }
  },
+ combatPaceScale:0.90,
  bloom:{
-  strength:0.58,
-  threshold:0.42,
+  strength:0.40,
+  threshold:0.50,
   resolutionScale:0.50
  },
  flares:{
   sizeScale:1.0,
-  brightness:0.88,
+  brightness:0.72,
   ghostCount:4              // 3 to 6 chromatic ghost circles/rings along center axis
  },
  lighting:{
   radiusScale:1.0,
-  intensity:1.0,
-  lightMapStrength:0.68,
+  intensity:0.88,
+  lightMapStrength:0.56,
   ambientDarkness:0.24,
-  contactHighlightStrength:0.60
+  contactHighlightStrength:0.54
  },
  plasma:{
   startBeforeExplosion:3.5, // defender vents faction plasma ~3.5s before explosionTime
@@ -1846,7 +1847,7 @@ class BattleEngine{
    fromCoords:{...fromCoords},toCoords:{...toCoords},defenderCoords:{...defenderCoords},
    direction:Math.random()<0.5?-1:1,
    phase:random(0,Math.PI*2),
-   elapsed:0,accumulator:0,interpAlpha:0,timeScale:1,
+   elapsed:0,accumulator:0,interpAlpha:0,timeScale:EFFECTS.combatPaceScale||0.90,
    hitStopTimer:0,slowMoTimer:0,chromaticTimer:0,chromaticMax:0,chromaticAmount:0,
    whiteFlashTimer:0,exposureTimer:0,exposureMax:0.45,exposureAmount:0,
    duration,entryDuration:0.85,explosionTime:duration-1.35,
@@ -1983,7 +1984,7 @@ class BattleEngine{
     b.slowMoTimer=Math.max(0,b.slowMoTimer-realDt);
     b.timeScale=0.3;
    }else{
-    b.timeScale=1;
+    b.timeScale=EFFECTS.combatPaceScale||0.90;
    }
 
    b.accumulator+=realDt*b.timeScale;
@@ -3071,14 +3072,14 @@ class BattleEngine{
   ctx.save();
   ctx.lineCap='round';ctx.lineJoin='round';
 
-  // Layer 1: Wide soft faction bloom body
-  ctx.globalAlpha=alpha*0.62;
+  // Layer 1: Softened outer faction bloom body
+  ctx.globalAlpha=alpha*0.44;
   ctx.strokeStyle=w.color;
-  ctx.lineWidth=Math.max(4,width*2.1*flicker);
+  ctx.lineWidth=Math.max(3.6,width*1.85*flicker);
   ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(tx,ty);ctx.stroke();
 
   // Layer 2: Flowing animated energy turbulence wave along beam length
-  ctx.globalAlpha=alpha*0.82;
+  ctx.globalAlpha=alpha*0.72;
   ctx.strokeStyle=w.mid||w.color;
   ctx.lineWidth=Math.max(2.4,width*1.05);
   ctx.beginPath();
@@ -3348,8 +3349,8 @@ class BattleEngine{
     ctx.save();ctx.translate(shot.x,shot.y);
     if(shot.type==='quantum'){
      const p8=1+0.20*Math.sin(t*8*Math.PI*2);
-     if(spr){const hr=r*2.6;ctx.globalAlpha=0.72;ctx.drawImage(spr.hotHalo,-hr,-hr,hr*2,hr*2);}
-     ctx.globalAlpha=0.85;ctx.strokeStyle=w.color;ctx.lineWidth=1.8;
+     if(spr){const hr=r*2.4;ctx.globalAlpha=0.56;ctx.drawImage(spr.hotHalo,-hr,-hr,hr*2,hr*2);}
+     ctx.globalAlpha=0.82;ctx.strokeStyle=w.color;ctx.lineWidth=1.8;
      ctx.beginPath();ctx.arc(0,0,r*1.45*p8,0,Math.PI*2);ctx.stroke();
      // Sharp twinkling glint on quantum head
      if(atlas){
@@ -3357,7 +3358,7 @@ class BattleEngine{
       ctx.globalAlpha=0.85;ctx.drawImage(atlas.starGlint,-gr,-gr,gr*2,gr*2);
      }
     }else{
-     if(spr){const hr=r*2.8;ctx.globalAlpha=0.78;ctx.drawImage(spr.hotHalo,-hr,-hr,hr*2,hr*2);}
+     if(spr){const hr=r*2.6;ctx.globalAlpha=0.60;ctx.drawImage(spr.hotHalo,-hr,-hr,hr*2,hr*2);}
      if(atlas){
       ctx.save();ctx.rotate(t*6*Math.PI*2+shot.spinPhase);
       const sr=r*2.7;ctx.globalAlpha=0.90;ctx.drawImage(atlas.starburst,-sr,-sr,sr*2,sr*2);
@@ -3639,9 +3640,9 @@ class BattleEngine{
    outCtx.save();
    outCtx.globalCompositeOperation='lighter';
    const passes=Math.min(this.bloomMips.length,tier.bloomPasses||3);
-   const mipWeights=[0.26,0.22,0.18];
+   const mipWeights=[0.20,0.16,0.12];
    for(let p=0;p<passes;p++){
-    outCtx.globalAlpha=clamp(mipWeights[p]*EFFECTS.bloom.strength*1.3,0,0.85);
+    outCtx.globalAlpha=clamp(mipWeights[p]*EFFECTS.bloom.strength*1.2,0,0.85);
     outCtx.drawImage(this.bloomMips[p].canvas,0,0,this.viewWidth,this.viewHeight);
    }
    outCtx.globalAlpha=1;
@@ -3678,7 +3679,7 @@ class BattleEngine{
    const activeShock=b.shockwaves.find(w=>w.refraction);
    compositedWebGL=this.webglPost.composite(this.sceneCanvas,{
     time:t,
-    bloomStrength:EFFECTS.toggles.bloom?EFFECTS.bloom.strength*0.55:0,
+    bloomStrength:EFFECTS.toggles.bloom?EFFECTS.bloom.strength*0.45:0,
     bloomThreshold:EFFECTS.bloom.threshold,
     chromatic:EFFECTS.toggles.chromaticAberration?caVal:0,
     exposure:EFFECTS.toggles.exposurePulse?expVal:0,
